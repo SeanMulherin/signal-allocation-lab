@@ -68,7 +68,7 @@ export async function fetchMarketSeries(symbol, range, signal) {
 }
 
 export async function fetchRiskFreeRate(signal) {
-  const response = await fetch('/api/risk-free', { signal });
+  const response = await fetch('/api/riskfree', { signal });
   if (!response.ok) throw new Error(`Risk-free-rate feed returned ${response.status}.`);
   const payload = await response.json();
   if (!Number.isFinite(payload?.rate)) throw new Error('No valid risk-free rate was returned.');
