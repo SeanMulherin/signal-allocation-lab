@@ -52,6 +52,11 @@ describe('finance analytics', () => {
     expect(path.filter((row) => row.forecast)).toHaveLength(21);
   });
 
+  it('supports a one-year trading-day forecast horizon', () => {
+    const path = forecastPath(demoSeries('AAPL', '5Y'), 252);
+    expect(path.filter((row) => row.forecast)).toHaveLength(252);
+  });
+
   it('estimates beta from aligned excess log returns and includes the portfolio', () => {
     const market = demoSeries('^GSPC', '5Y');
     const data = { VOO: market, QQQ: demoSeries('QQQ', '5Y') };

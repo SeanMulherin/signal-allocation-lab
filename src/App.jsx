@@ -6,7 +6,6 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   BarChart3,
-  BriefcaseBusiness,
   Check,
   CircleAlert,
   ExternalLink,
@@ -63,6 +62,13 @@ const PRESETS = [
   { id: 'max-sharpe', label: 'Max Sharpe' },
   { id: 'min-vol', label: 'Min volatility' },
   { id: 'equal', label: 'Equal weight' },
+];
+const FORECAST_HORIZONS = [
+  { days: 5, label: '1 week' },
+  { days: 21, label: '1 month' },
+  { days: 63, label: '3 months' },
+  { days: 105, label: '5 months' },
+  { days: 252, label: '1 year' },
 ];
 
 function shortDate(value) {
@@ -232,7 +238,8 @@ function App() {
     [analysisSeriesByTicker, marketSeries, tickers, normalizedWeights, riskFree.rate],
   );
   const smlChartRows = useMemo(() => (
-    [...(sml.line || []), ...(sml.points || [])].sort((left, right) => left.beta - right.beta)
+    [...(sml.line || []), ...(sml.points || []).filter((point) => !point.isPortfolio)]
+      .sort((left, right) => left.beta - right.beta)
   ), [sml]);
   const forecastRows = useMemo(() => (
     forecastPath(activeSeries, forecastHorizon).map((row) => ({ ...row, interval: row.lower ? [row.lower, row.upper] : undefined }))
@@ -314,11 +321,7 @@ function App() {
           </form>
         </section>
 
-        <section className="intro-band" aria-labelledby="intro-title">
-          <div className="intro-lead">
-            <span>ABOUT THE LAB</span>
-            <h2 id="intro-title">Statistics in service of financial judgment.</h2>
-          </div>
+        <section className="intro-band" aria-label="About the lab">
           <div className="intro-copy">
             <p>Here, I provide tools operating at the confluence of statistics and finance. Adjusted market prices come from Yahoo Finance, while the risk-free-rate input comes from the Federal Reserve Bank of St. Louis when available. Volatility varies materially by asset, so this workspace is best used to complement, test, or contradict your own investment thesis.</p>
             <p>Enter two to five ticker symbols, choose a time window, compare adjusted performance, and inspect allocations that reflect different risk preferences. The projection extends the selected asset's recent log-return behavior; as the horizon grows, its uncertainty bounds widen to make the declining reliability visible.</p>
@@ -479,10 +482,11 @@ function App() {
 
         <section className="forecast-section">
           <div className="section-heading">
-            <div><span>04 · PROJECTION</span><h2>{activeTicker} statistical path</h2></div>
+            <div><span>04 · PROJECTION</span><h2>{activeTicker} forecast</h2></div>
             <div className="segmented" aria-label="Forecast horizon">
-              <button type="button" className={forecastHorizon === 21 ? 'is-selected' : ''} onClick={() => setForecastHorizon(21)}>1 month</button>
-              <button type="button" className={forecastHorizon === 63 ? 'is-selected' : ''} onClick={() => setForecastHorizon(63)}>3 months</button>
+              {FORECAST_HORIZONS.map((horizon) => (
+                <button type="button" key={horizon.days} className={forecastHorizon === horizon.days ? 'is-selected' : ''} onClick={() => setForecastHorizon(horizon.days)}>{horizon.label}</button>
+              ))}
             </div>
           </div>
           <div className="forecast-layout">
@@ -490,7 +494,7 @@ function App() {
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={forecastRows} margin={{ top: 18, right: 16, bottom: 4, left: 2 }}>
                   <CartesianGrid stroke="#e5e0d6" vertical={false} />
-                  <XAxis dataKey="date" tickFormatter={(value) => axisDate(value, '3M')} minTickGap={42} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
+                  <XAxis dataKey="date" tickFormatter={(value) => axisDate(value, forecastHorizon >= 105 ? '5Y' : '3M')} minTickGap={42} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
                   <YAxis domain={['auto', 'auto']} width={62} tickFormatter={(value) => `$${Number(value).toFixed(0)}`} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
                   <Tooltip labelFormatter={shortDate} formatter={(value, name) => [formatCurrency(Array.isArray(value) ? value[1] : value), name]} />
                   <Area dataKey="interval" name="90% interval" fill="#d8ded7" stroke="none" connectNulls isAnimationActive={false} />
@@ -510,10 +514,6 @@ function App() {
           </div>
         </section>
 
-        <section className="methodology-band">
-          <BriefcaseBusiness size={22} />
-          <div><strong>What this improves</strong><p>Analysis stays on one screen, charts respond immediately, portfolio choices are inspectable, and fallback data is disclosed. The original Flask model remains the deeper server-side research tool; this companion is the faster exploratory workspace.</p></div>
-        </section>
       </main>
 
       <footer>
