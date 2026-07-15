@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "main": "worker.js",
+  "name": "signal-allocation-lab",
+  "compatibility_date": "2026-07-15",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+  "assets": {
+    "directory": "assets",
+    "binding": "ASSETS"
+  }
+}
