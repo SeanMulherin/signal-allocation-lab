@@ -17,4 +17,10 @@ npm run build
 npm audit
 ```
 
+Generate the Cloudflare/OpenNext package used by Sites with:
+
+```bash
+npm run build:sites
+```
+
 The `/api/market` route requests adjusted daily history from Yahoo Finance. If the feed is unavailable, the client switches to clearly labeled deterministic demo data so the analytical controls remain usable.
