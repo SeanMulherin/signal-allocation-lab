@@ -28,6 +28,7 @@ import {
   Cell,
   ComposedChart,
   Legend,
+  LabelList,
   Line,
   LineChart,
   Pie,
@@ -46,11 +47,14 @@ import {
   demoSeries,
   efficientFrontier,
   fetchMarketSeries,
+  fetchRiskFreeRate,
   forecastPath,
   formatCurrency,
   formatPercent,
   optimizePreset,
   portfolioMoments,
+  RISK_FREE_RATE,
+  securityMarketLine,
 } from './analytics';
 
 const COLORS = ['#166b52', '#cc5b3c', '#2867a0', '#c7952d', '#74538d'];
@@ -94,6 +98,20 @@ function MetricCard({ label, value, detail, tone = 'neutral', icon: Icon }) {
   );
 }
 
+function SmlTooltip({ active, payload }) {
+  const point = payload?.find((item) => item.payload?.ticker)?.payload;
+  if (!active || !point) return null;
+  return (
+    <div className="chart-tooltip sml-tooltip">
+      <span>{point.ticker}</span>
+      <strong>Beta <b>{point.beta.toFixed(2)}</b></strong>
+      <strong>Realized return <b>{formatPercent(point.annualReturn)}</b></strong>
+      <strong>CAPM return <b>{formatPercent(point.expectedReturn)}</b></strong>
+      <em>{point.valuation}</em>
+    </div>
+  );
+}
+
 function App() {
   const [tickers, setTickers] = useState(['VOO', 'QQQ', 'BND']);
   const [activeTicker, setActiveTicker] = useState('VOO');
@@ -107,6 +125,11 @@ function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [weights, setWeights] = useState({ VOO: 34, QQQ: 33, BND: 33 });
   const [forecastHorizon, setForecastHorizon] = useState(21);
+  const [analysisSeriesByTicker, setAnalysisSeriesByTicker] = useState({});
+  const [marketSeries, setMarketSeries] = useState([]);
+  const [analysisSources, setAnalysisSources] = useState({});
+  const [analysisLoading, setAnalysisLoading] = useState(true);
+  const [riskFree, setRiskFree] = useState({ rate: RISK_FREE_RATE, source: '4% fallback', isFallback: true });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -137,6 +160,47 @@ function App() {
   }, [tickers, range, refreshKey]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    let current = true;
+    setAnalysisLoading(true);
+    const symbols = [...tickers, '^GSPC'];
+
+    Promise.all(symbols.map(async (ticker) => {
+      try {
+        const rows = await fetchMarketSeries(ticker, '5Y', controller.signal);
+        return [ticker, rows, 'live'];
+      } catch (error) {
+        if (error.name === 'AbortError') throw error;
+        return [ticker, demoSeries(ticker, '5Y'), 'demo'];
+      }
+    })).then((results) => {
+      if (!current) return;
+      const entries = Object.fromEntries(results.map(([ticker, rows]) => [ticker, rows]));
+      setAnalysisSeriesByTicker(Object.fromEntries(tickers.map((ticker) => [ticker, entries[ticker]])));
+      setMarketSeries(entries['^GSPC'] || []);
+      setAnalysisSources(Object.fromEntries(results.map(([ticker, , source]) => [ticker, source])));
+      setAnalysisLoading(false);
+    }).catch((error) => {
+      if (error.name !== 'AbortError' && current) setAnalysisLoading(false);
+    });
+
+    return () => {
+      current = false;
+      controller.abort();
+    };
+  }, [tickers, refreshKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchRiskFreeRate(controller.signal)
+      .then(setRiskFree)
+      .catch((error) => {
+        if (error.name !== 'AbortError') setRiskFree({ rate: RISK_FREE_RATE, source: '4% fallback', isFallback: true });
+      });
+    return () => controller.abort();
+  }, [refreshKey]);
+
+  useEffect(() => {
     setWeights((current) => {
       const equal = 100 / tickers.length;
       return Object.fromEntries(tickers.map((ticker) => [ticker, current[ticker] ?? equal]));
@@ -156,18 +220,26 @@ function App() {
     return raw.map((value) => value / total);
   }, [tickers, weights]);
   const frontier = useMemo(
-    () => efficientFrontier(seriesByTicker, tickers),
-    [seriesByTicker, tickers],
+    () => efficientFrontier(seriesByTicker, tickers, 180, riskFree.rate),
+    [seriesByTicker, tickers, riskFree.rate],
   );
   const portfolio = useMemo(
-    () => portfolioMoments(seriesByTicker, tickers, normalizedWeights),
-    [seriesByTicker, tickers, normalizedWeights],
+    () => portfolioMoments(seriesByTicker, tickers, normalizedWeights, riskFree.rate),
+    [seriesByTicker, tickers, normalizedWeights, riskFree.rate],
   );
+  const sml = useMemo(
+    () => securityMarketLine(analysisSeriesByTicker, marketSeries, tickers, normalizedWeights, riskFree.rate),
+    [analysisSeriesByTicker, marketSeries, tickers, normalizedWeights, riskFree.rate],
+  );
+  const smlChartRows = useMemo(() => (
+    [...(sml.line || []), ...(sml.points || [])].sort((left, right) => left.beta - right.beta)
+  ), [sml]);
   const forecastRows = useMemo(() => (
     forecastPath(activeSeries, forecastHorizon).map((row) => ({ ...row, interval: row.lower ? [row.lower, row.upper] : undefined }))
   ), [activeSeries, forecastHorizon]);
   const latestForecast = forecastRows.filter((row) => row.forecast).at(-1);
   const allLive = tickers.length > 0 && tickers.every((ticker) => sourceByTicker[ticker] === 'live');
+  const analysisAllLive = [...tickers, '^GSPC'].every((ticker) => analysisSources[ticker] === 'live');
   const bestFrontier = useMemo(() => (
     frontier.length ? [...frontier].sort((left, right) => right.sharpe - left.sharpe)[0] : null
   ), [frontier]);
@@ -240,6 +312,18 @@ function App() {
             <input value={tickerInput} onChange={(event) => setTickerInput(event.target.value)} placeholder="Add ticker" aria-label="Add ticker symbol" />
             <button type="submit"><Plus size={16} />Add</button>
           </form>
+        </section>
+
+        <section className="intro-band" aria-labelledby="intro-title">
+          <div className="intro-lead">
+            <span>ABOUT THE LAB</span>
+            <h2 id="intro-title">Statistics in service of financial judgment.</h2>
+          </div>
+          <div className="intro-copy">
+            <p>Here, I provide tools operating at the confluence of statistics and finance. Adjusted market prices come from Yahoo Finance, while the risk-free-rate input comes from the Federal Reserve Bank of St. Louis when available. Volatility varies materially by asset, so this workspace is best used to complement, test, or contradict your own investment thesis.</p>
+            <p>Enter two to five ticker symbols, choose a time window, compare adjusted performance, and inspect allocations that reflect different risk preferences. The projection extends the selected asset's recent log-return behavior; as the horizon grows, its uncertainty bounds widen to make the declining reliability visible.</p>
+            <p>The portfolio tool maps deterministic long-only candidates under a 70% asset cap and identifies the strongest candidate by the <a href="https://www.investopedia.com/terms/s/sharperatio.asp" target="_blank" rel="noreferrer">Sharpe ratio</a>. It reports annualized expected log return, volatility, and weights. The <a href="https://www.investopedia.com/terms/s/sml.asp" target="_blank" rel="noreferrer">Security Market Line</a> below estimates beta from aligned excess daily log returns against the S&amp;P 500 Index (<code>^GSPC</code>) and places each asset and the current portfolio relative to its CAPM-implied return.</p>
+          </div>
         </section>
 
         {inputError && <div className="inline-alert" role="alert"><CircleAlert size={17} />{inputError}</div>}
@@ -333,7 +417,7 @@ function App() {
               <div className="frontier-metrics">
                 <div><span>Expected return</span><strong>{formatPercent(portfolio.annualReturn)}</strong></div>
                 <div><span>Volatility</span><strong>{formatPercent(portfolio.volatility)}</strong></div>
-                <div><span>Risk-free rate</span><strong>4.0%</strong></div>
+                <div><span>Risk-free rate</span><strong>{formatPercent(riskFree.rate)}</strong></div>
               </div>
               <div className="chart-frame frontier-chart">
                 <ResponsiveContainer width="100%" height="100%">
@@ -353,9 +437,49 @@ function App() {
           </div>
         </section>
 
+        <section className="sml-section">
+          <div className="section-heading">
+            <div><span>03 · MARKET PRICING</span><h2>Security Market Line and beta</h2></div>
+            <div className="analysis-source">
+              <i className={analysisAllLive ? 'is-live' : ''} />
+              {analysisAllLive ? 'Live 5-year analysis' : 'Demo analysis active'}
+            </div>
+          </div>
+          <div className="sml-layout">
+            <div className="chart-frame sml-chart" aria-label="Security Market Line with asset and portfolio beta coefficients">
+              {analysisLoading ? <div className="loading-state"><LoaderCircle className="spin" />Estimating beta coefficients</div> : sml.available ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={smlChartRows} margin={{ top: 34, right: 28, bottom: 14, left: 4 }}>
+                    <CartesianGrid stroke="#e5e0d6" />
+                    <XAxis type="number" dataKey="beta" name="Beta" domain={['dataMin', 'dataMax']} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} label={{ value: 'Beta coefficient', position: 'insideBottom', offset: -8, fill: '#766f65', fontSize: 11 }} />
+                    <YAxis type="number" name="Annualized return" tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} width={58} />
+                    <Tooltip content={<SmlTooltip />} />
+                    <Line type="linear" dataKey="smlReturn" name="Security Market Line" stroke="#2867a0" strokeWidth={2.4} dot={false} connectNulls isAnimationActive={false} />
+                    <Scatter dataKey="annualReturn" name="Assets" fill="#166b52" stroke="#fff" strokeWidth={2} isAnimationActive={false}>
+                      <LabelList dataKey="ticker" position="top" fill="#252621" fontSize={11} />
+                    </Scatter>
+                    {sml.portfolio && <ReferenceDot x={sml.portfolio.beta} y={sml.portfolio.annualReturn} r={7} fill="#cc5b3c" stroke="#fff" strokeWidth={2} label={{ value: 'Portfolio', position: 'top', fill: '#252621', fontSize: 11 }} />}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              ) : <div className="unavailable-state"><CircleAlert size={20} /><strong>SML unavailable</strong><span>{sml.note}</span></div>}
+            </div>
+            <aside className="sml-brief">
+              <div><span>Market proxy</span><strong>S&amp;P 500</strong><small>^GSPC</small></div>
+              <div><span>Market log return</span><strong>{formatPercent(sml.marketAnnualReturn)}</strong><small>Annualized over five years</small></div>
+              <div><span>Risk-free input</span><strong>{formatPercent(riskFree.rate)}</strong><small>{riskFree.source}{riskFree.date ? ` · ${riskFree.date}` : ''}</small></div>
+              <div className="sml-assets">
+                <span>Estimated beta</span>
+                {sml.points?.map((point) => <small key={point.ticker}><b>{point.ticker}</b><strong>{point.beta.toFixed(2)}</strong></small>)}
+              </div>
+              <p>{sml.note}</p>
+              <p>Historical placement around the SML is descriptive, not proof of mispricing or a forecast of future alpha.</p>
+            </aside>
+          </div>
+        </section>
+
         <section className="forecast-section">
           <div className="section-heading">
-            <div><span>03 · PROJECTION</span><h2>{activeTicker} statistical path</h2></div>
+            <div><span>04 · PROJECTION</span><h2>{activeTicker} statistical path</h2></div>
             <div className="segmented" aria-label="Forecast horizon">
               <button type="button" className={forecastHorizon === 21 ? 'is-selected' : ''} onClick={() => setForecastHorizon(21)}>1 month</button>
               <button type="button" className={forecastHorizon === 63 ? 'is-selected' : ''} onClick={() => setForecastHorizon(63)}>3 months</button>

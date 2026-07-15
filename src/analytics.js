@@ -67,6 +67,14 @@ export async function fetchMarketSeries(symbol, range, signal) {
   return rows;
 }
 
+export async function fetchRiskFreeRate(signal) {
+  const response = await fetch('/api/risk-free', { signal });
+  if (!response.ok) throw new Error(`Risk-free-rate feed returned ${response.status}.`);
+  const payload = await response.json();
+  if (!Number.isFinite(payload?.rate)) throw new Error('No valid risk-free rate was returned.');
+  return payload;
+}
+
 export function dailyReturns(series) {
   const returns = [];
   for (let index = 1; index < series.length; index += 1) {
@@ -161,7 +169,7 @@ export function alignedReturnMatrix(seriesByTicker, tickers) {
   return maps.map((returns) => dates.map((date) => returns.get(date)));
 }
 
-export function portfolioMoments(seriesByTicker, tickers, weights) {
+export function portfolioMoments(seriesByTicker, tickers, weights, riskFreeRate = RISK_FREE_RATE) {
   const returns = alignedReturnMatrix(seriesByTicker, tickers);
   const expected = returns.map((values) => mean(values) * TRADING_DAYS);
   const covarianceMatrix = returns.map((left, leftIndex) => returns.map((right, rightIndex) => {
@@ -180,7 +188,7 @@ export function portfolioMoments(seriesByTicker, tickers, weights) {
   return {
     annualReturn,
     volatility,
-    sharpe: volatility > 0 ? (annualReturn - RISK_FREE_RATE) / volatility : 0,
+    sharpe: volatility > 0 ? (annualReturn - riskFreeRate) / volatility : 0,
   };
 }
 
@@ -198,7 +206,7 @@ function halton(index, base) {
 
 const PRIMES = [2, 3, 5, 7, 11];
 
-export function efficientFrontier(seriesByTicker, tickers, count = 180) {
+export function efficientFrontier(seriesByTicker, tickers, count = 180, riskFreeRate = RISK_FREE_RATE) {
   if (tickers.length < 2) return [];
   const points = [];
   for (let index = 1; index <= count; index += 1) {
@@ -206,9 +214,89 @@ export function efficientFrontier(seriesByTicker, tickers, count = 180) {
     const total = raw.reduce((sum, value) => sum + value, 0);
     const weights = raw.map((value) => value / total);
     if (Math.max(...weights) > 0.7) continue;
-    points.push({ ...portfolioMoments(seriesByTicker, tickers, weights), weights });
+    points.push({ ...portfolioMoments(seriesByTicker, tickers, weights, riskFreeRate), weights });
   }
   return points.sort((left, right) => left.volatility - right.volatility);
+}
+
+export function securityMarketLine(
+  seriesByTicker,
+  marketSeries,
+  tickers,
+  weights,
+  riskFreeRate = RISK_FREE_RATE,
+  minimumObservations = 252,
+) {
+  const marketReturns = datedReturns(marketSeries || []);
+  const dailyRiskFreeRate = Math.log1p(riskFreeRate) / TRADING_DAYS;
+  const assets = tickers.flatMap((ticker, tickerIndex) => {
+    const assetReturns = datedReturns(seriesByTicker[ticker] || []);
+    const dates = [...assetReturns.keys()]
+      .filter((date) => marketReturns.has(date))
+      .sort();
+    if (dates.length < minimumObservations) return [];
+
+    const marketExcess = dates.map((date) => marketReturns.get(date) - dailyRiskFreeRate);
+    const assetExcess = dates.map((date) => assetReturns.get(date) - dailyRiskFreeRate);
+    const marketVariance = sampleVariance(marketExcess);
+    if (!Number.isFinite(marketVariance) || marketVariance <= Number.EPSILON) return [];
+
+    const beta = covariance(assetExcess, marketExcess) / marketVariance;
+    const annualReturn = mean(dates.map((date) => assetReturns.get(date))) * TRADING_DAYS;
+    if (!Number.isFinite(beta) || !Number.isFinite(annualReturn)) return [];
+    return [{
+      ticker,
+      tickerIndex,
+      beta,
+      annualReturn,
+      observations: dates.length,
+    }];
+  });
+
+  if (!assets.length) {
+    return {
+      available: false,
+      assets: [],
+      points: [],
+      line: [],
+      note: `At least ${minimumObservations} aligned daily observations with ^GSPC are required.`,
+    };
+  }
+
+  const marketAnnualReturn = mean([...marketReturns.values()]) * TRADING_DAYS;
+  const expectedReturn = (beta) => riskFreeRate + beta * (marketAnnualReturn - riskFreeRate);
+  const portfolio = assets.length === tickers.length
+    ? {
+      ticker: 'Portfolio',
+      beta: assets.reduce((sum, asset) => sum + asset.beta * weights[asset.tickerIndex], 0),
+      annualReturn: assets.reduce((sum, asset) => sum + asset.annualReturn * weights[asset.tickerIndex], 0),
+      observations: Math.min(...assets.map((asset) => asset.observations)),
+      isPortfolio: true,
+    }
+    : null;
+  const points = [...assets, ...(portfolio ? [portfolio] : [])].map((point) => ({
+    ...point,
+    expectedReturn: expectedReturn(point.beta),
+    valuation: point.annualReturn >= expectedReturn(point.beta) ? 'Above SML' : 'Below SML',
+  }));
+  const betas = points.map((point) => point.beta);
+  const minBeta = Math.min(0, ...betas) - 0.15;
+  const maxBeta = Math.max(1.25, ...betas) + 0.15;
+
+  return {
+    available: true,
+    assets,
+    portfolio,
+    points,
+    marketAnnualReturn,
+    line: [
+      { beta: minBeta, smlReturn: expectedReturn(minBeta) },
+      { beta: maxBeta, smlReturn: expectedReturn(maxBeta) },
+    ],
+    note: portfolio
+      ? 'Points above the line earned more than the CAPM-implied return over the analysis window; points below earned less.'
+      : 'Portfolio beta is unavailable because one or more assets lack sufficient aligned history.',
+  };
 }
 
 export function optimizePreset(frontier, preset, assetCount) {

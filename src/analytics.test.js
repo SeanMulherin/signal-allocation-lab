@@ -7,6 +7,7 @@ import {
   efficientFrontier,
   forecastPath,
   optimizePreset,
+  securityMarketLine,
 } from './analytics';
 
 describe('finance analytics', () => {
@@ -49,5 +50,22 @@ describe('finance analytics', () => {
   it('extends the observed series with a forecast horizon', () => {
     const path = forecastPath(demoSeries('AAPL'), 21);
     expect(path.filter((row) => row.forecast)).toHaveLength(21);
+  });
+
+  it('estimates beta from aligned excess log returns and includes the portfolio', () => {
+    const market = demoSeries('^GSPC', '5Y');
+    const data = { VOO: market, QQQ: demoSeries('QQQ', '5Y') };
+    const sml = securityMarketLine(data, market, ['VOO', 'QQQ'], [0.6, 0.4]);
+    expect(sml.available).toBe(true);
+    expect(sml.assets.find((asset) => asset.ticker === 'VOO').beta).toBeCloseTo(1, 8);
+    expect(sml.points.at(-1).ticker).toBe('Portfolio');
+    expect(sml.line).toHaveLength(2);
+  });
+
+  it('withholds the SML when overlap is insufficient', () => {
+    const short = demoSeries('VOO', '1M');
+    const sml = securityMarketLine({ VOO: short }, short, ['VOO'], [1]);
+    expect(sml.available).toBe(false);
+    expect(sml.note).toContain('252');
   });
 });
