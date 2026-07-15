@@ -17,12 +17,11 @@ npm run build
 npm audit
 ```
 
-Generate the Cloudflare/OpenNext package used by Sites with:
+Check vinext compatibility and generate the Sites runtime package with:
 
 ```bash
-npm run build:sites
+npm run check:vinext
+npm run build
 ```
-
-For an uploaded Sites archive, place the contents of `.open-next/` at the archive root and include `.openai/hosting.json`. Use `wrangler.sites.jsonc` as the root `wrangler.jsonc`.
 
 The `/api/market` route requests adjusted daily history from Yahoo Finance. If the feed is unavailable, the client switches to clearly labeled deterministic demo data so the analytical controls remain usable.
