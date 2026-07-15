@@ -56,7 +56,10 @@ import {
   securityMarketLine,
 } from './analytics';
 
-const COLORS = ['#166b52', '#cc5b3c', '#2867a0', '#c7952d', '#74538d'];
+const COLORS = [
+  '#166b52', '#cc5b3c', '#2867a0', '#c7952d', '#74538d',
+  '#2e8580', '#b84f76', '#69713b', '#805f3d', '#4d6778',
+];
 const RANGES = ['1M', '3M', '1Y', '3Y', '5Y'];
 const PRESETS = [
   { id: 'max-sharpe', label: 'Max Sharpe' },
@@ -262,8 +265,8 @@ function App() {
       setInputError(`${ticker} is already in the comparison.`);
       return;
     }
-    if (tickers.length >= 5) {
-      setInputError('Compare up to five assets at a time.');
+    if (tickers.length >= 10) {
+      setInputError('Compare up to ten assets at a time.');
       return;
     }
     setTickers((current) => [...current, ticker]);
@@ -324,7 +327,7 @@ function App() {
         <section className="intro-band" aria-label="About the lab">
           <div className="intro-copy">
             <p>Here, I provide tools operating at the confluence of statistics and finance. Adjusted market prices come from Yahoo Finance, while the risk-free-rate input comes from the Federal Reserve Bank of St. Louis when available. Volatility varies materially by asset, so this workspace is best used to complement, test, or contradict your own investment thesis.</p>
-            <p>Enter two to five ticker symbols, choose a time window, compare adjusted performance, and inspect allocations that reflect different risk preferences. The projection extends the selected asset's recent log-return behavior; as the horizon grows, its uncertainty bounds widen to make the declining reliability visible.</p>
+            <p>Enter two to ten ticker symbols, choose a time window, compare adjusted performance, and inspect allocations that reflect different risk preferences. The projection extends the selected asset's recent log-return behavior; as the horizon grows, its uncertainty bounds widen to make the declining reliability visible.</p>
             <p>The portfolio tool maps deterministic long-only candidates under a 70% asset cap and identifies the strongest candidate by the <a href="https://www.investopedia.com/terms/s/sharperatio.asp" target="_blank" rel="noreferrer">Sharpe ratio</a>. It reports annualized expected log return, volatility, and weights. The <a href="https://www.investopedia.com/terms/s/sml.asp" target="_blank" rel="noreferrer">Security Market Line</a> below estimates beta from aligned excess daily log returns against the S&amp;P 500 Index (<code>^GSPC</code>) and places each asset and the current portfolio relative to its CAPM-implied return.</p>
           </div>
         </section>

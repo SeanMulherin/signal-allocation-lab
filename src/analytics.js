@@ -204,7 +204,7 @@ function halton(index, base) {
   return result;
 }
 
-const PRIMES = [2, 3, 5, 7, 11];
+const PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29];
 
 export function efficientFrontier(seriesByTicker, tickers, count = 180, riskFreeRate = RISK_FREE_RATE) {
   if (tickers.length < 2) return [];

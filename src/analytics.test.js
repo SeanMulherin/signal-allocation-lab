@@ -36,6 +36,18 @@ describe('finance analytics', () => {
     expect(optimizePreset(first, 'max-sharpe', 3)).toHaveLength(3);
   });
 
+  it('generates valid deterministic candidates for ten assets', () => {
+    const tickers = ['VOO', 'QQQ', 'BND', 'AAPL', 'MSFT', 'GLD', 'VNQ', 'VXUS', 'IWM', 'TLT'];
+    const data = Object.fromEntries(tickers.map((ticker) => [ticker, demoSeries(ticker, '1Y')]));
+    const first = efficientFrontier(data, tickers, 40);
+    const second = efficientFrontier(data, tickers, 40);
+    expect(first).toEqual(second);
+    expect(first.length).toBeGreaterThan(0);
+    expect(first[0].weights).toHaveLength(10);
+    expect(first[0].weights.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+    expect(Math.max(...first[0].weights)).toBeLessThanOrEqual(0.7);
+  });
+
   it('aligns portfolio returns by trading date', () => {
     const data = {
       VOO: [{ date: '2025-01-01', close: 100 }, { date: '2025-01-02', close: 101 }, { date: '2025-01-03', close: 102 }],
