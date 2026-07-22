@@ -313,7 +313,7 @@ function App() {
       <main>
         <section className="workspace-head">
           <div>
-            <h1>the trend is your friend</h1>
+            <h1>The trend is your friend</h1>
             <p>Explore adjusted price history, risk, deterministic portfolio candidates, and a transparent statistical projection in one responsive workspace.</p>
           </div>
           <form className="ticker-search" onSubmit={addTicker}>
