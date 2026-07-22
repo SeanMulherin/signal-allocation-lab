@@ -1,7 +1,7 @@
 import '../src/styles.css';
 
 export const metadata = {
-  title: 'Signal & Allocation Lab',
+  title: 'Portfolio Optimization Tool',
   description: 'An interactive market comparison and portfolio analytics lab.',
 };
 
