@@ -295,9 +295,9 @@ function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="https://seanmulherin.github.io/" aria-label="Portfolio Optimization Tool">
+        <a className="brand" href="https://seanmulherin.github.io/" aria-label="A tool for dubious speculation">
           <span className="brand-mark"><LineChartIcon size={20} /></span>
-          <span><b>Portfolio Optimization Tool</b><small>Quantitative market lab</small></span>
+          <span><b>A tool for dubious speculation</b><small>Quantitative market lab</small></span>
         </a>
         <div className="topbar-actions">
           <span className={`feed-status ${allLive ? 'is-live' : 'is-demo'}`}>
@@ -313,7 +313,7 @@ function App() {
       <main>
         <section className="workspace-head">
           <div>
-            <h1>Price is what you pay. Value is what you get.</h1>
+            <h1>the trend is your friend</h1>
             <p>Explore adjusted price history, risk, deterministic portfolio candidates, and a transparent statistical projection in one responsive workspace.</p>
           </div>
           <form className="ticker-search" onSubmit={addTicker}>
