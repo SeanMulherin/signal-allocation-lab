@@ -1,3 +1,6 @@
+const CONFIGURED_MARKET_API_URL = typeof __MARKET_API_URL__ !== 'undefined' ? __MARKET_API_URL__ : null;
+export const MARKET_API_URL = CONFIGURED_MARKET_API_URL || '/api/market';
+
 export const TRADING_DAYS = 252;
 export const RISK_FREE_RATE = 0.04;
 
@@ -59,7 +62,7 @@ export function demoSeries(symbol, range = '1Y') {
 }
 
 export async function fetchMarketSeries(symbol, range, signal) {
-  const response = await fetch(`/api/market?symbol=${encodeURIComponent(symbol)}&range=${encodeURIComponent(range)}`, { signal });
+  const response = await fetch(`${MARKET_API_URL}?symbol=${encodeURIComponent(symbol)}&range=${encodeURIComponent(range)}`, { signal });
   if (!response.ok) throw new Error(`Market feed returned ${response.status}.`);
   const payload = await response.json();
   const rows = payload?.rows || [];
@@ -68,7 +71,7 @@ export async function fetchMarketSeries(symbol, range, signal) {
 }
 
 export async function fetchRiskFreeRate(signal) {
-  const response = await fetch('/api/market?kind=riskfree', { signal });
+  const response = await fetch(`${MARKET_API_URL}?kind=riskfree`, { signal });
   if (!response.ok) throw new Error(`Risk-free-rate feed returned ${response.status}.`);
   const payload = await response.json();
   if (!Number.isFinite(payload?.rate)) throw new Error('No valid risk-free rate was returned.');

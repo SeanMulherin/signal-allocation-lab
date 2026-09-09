@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vinext dev",
     "build": "vinext build",
+    "build:github": "vite build --config vite.github.config.js",
     "start": "vinext start",
     "check:vinext": "vinext check",
     "test": "vitest run --config vitest.config.js",
