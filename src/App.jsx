@@ -8,9 +8,7 @@ import {
   BarChart3,
   Check,
   CircleAlert,
-  ExternalLink,
   Gauge,
-  LineChart as LineChartIcon,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -294,19 +292,19 @@ function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <a className="brand" href="https://seanmulherin.github.io/" aria-label="A tool for dubious speculation">
-          <span className="brand-mark"><LineChartIcon size={20} /></span>
-          <span><b>A tool for dubious speculation</b><small>Quantitative market lab</small></span>
-        </a>
-        <div className="topbar-actions">
-          <span className={`feed-status ${allLive ? 'is-live' : 'is-demo'}`}>
-            <i />{loading ? 'Connecting' : allLive ? 'Live adjusted data' : 'Demo data active'}
-          </span>
-          <button className="icon-button" type="button" onClick={() => setRefreshKey((value) => value + 1)} title="Refresh market data" aria-label="Refresh market data">
-            <RefreshCw size={18} />
-          </button>
-          <a className="portfolio-link" href="https://seanmulherin.github.io/">Portfolio <ExternalLink size={15} /></a>
+      <header className="site-header">
+        <div className="nav-container">
+          <div className="site-logo">
+            <a href="https://seanmulherin.github.io/">SM</a>
+          </div>
+          <nav className="main-nav" aria-label="Main navigation">
+            <ul className="nav-list">
+              <li><a href="https://seanmulherin.github.io/apps.html">Apps</a></li>
+              <li><a href="https://seanmulherin.github.io/papers.html">Scholarship</a></li>
+              <li><a href="https://seanmulherin.github.io/lectures.html">Teachings</a></li>
+              <li><a href="https://seanmulherin.github.io/resume.html">CV</a></li>
+            </ul>
+          </nav>
         </div>
       </header>
 
@@ -320,6 +318,14 @@ function App() {
         </section>
 
         <section className="workspace-head" aria-label="Asset input">
+          <div className="market-status-controls">
+            <span className={`feed-status ${allLive ? 'is-live' : 'is-demo'}`}>
+              <i />{loading ? 'Connecting' : allLive ? 'Live adjusted data' : 'Demo data active'}
+            </span>
+            <button className="icon-button" type="button" onClick={() => setRefreshKey((value) => value + 1)} title="Refresh market data" aria-label="Refresh market data">
+              <RefreshCw size={18} />
+            </button>
+          </div>
           <form className="ticker-search" onSubmit={addTicker}>
             <Search size={18} aria-hidden="true" />
             <input value={tickerInput} onChange={(event) => setTickerInput(event.target.value)} placeholder="Add ticker" aria-label="Add ticker symbol" />
