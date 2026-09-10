@@ -2,14 +2,14 @@
 
 :root {
   color: #252621;
-  background: #f4f1ea;
+  background: #ffffff;
   font-family: 'Manrope', sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   --ink: #252621;
   --muted: #756f65;
-  --paper: #fbfaf6;
-  --canvas: #f4f1ea;
+  --paper: #ffffff;
+  --canvas: #ffffff;
   --line: #dcd6cb;
   --green: #166b52;
   --coral: #cc5b3c;
