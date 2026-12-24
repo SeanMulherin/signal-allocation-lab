@@ -20,7 +20,6 @@ import {
 } from 'lucide-react';
 import {
   Area,
-  AreaChart,
   CartesianGrid,
   Cell,
   ComposedChart,
@@ -30,7 +29,6 @@ import {
   LineChart,
   Pie,
   PieChart,
-  ReferenceDot,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -39,20 +37,11 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  calculateAssetMetrics,
-  comparisonRows,
-  demoSeries,
-  efficientFrontier,
-  fetchMarketSeries,
-  fetchRiskFreeRate,
-  forecastPath,
-  formatCurrency,
-  formatPercent,
-  optimizePreset,
-  portfolioMoments,
-  RISK_FREE_RATE,
-  securityMarketLine,
+  adjustWeights, BILLS, calculateAssetMetrics, comparisonRows, fetchMarketSeries,
+  formatCurrency, formatPercent, MARKET, portfolioInputs, priceWindow, securityMarketLine,
 } from './analytics';
+import { FORECAST_CLOSES, forecastPath, isContinuous, MIN_FORECAST_CLOSES } from './forecast';
+import { evaluatePortfolio, optimizePortfolio } from './optimizer';
 
 const COLORS = [
   '#166b52', '#cc5b3c', '#2867a0', '#c7952d', '#74538d',
@@ -65,11 +54,11 @@ const PRESETS = [
   { id: 'equal', label: 'Equal weight' },
 ];
 const FORECAST_HORIZONS = [
-  { days: 5, label: '1 week' },
-  { days: 21, label: '1 month' },
-  { days: 63, label: '3 months' },
-  { days: 105, label: '5 months' },
-  { days: 252, label: '1 year' },
+  { id: '1w', label: '1 week' },
+  { id: '1m', label: '1 month' },
+  { id: '3m', label: '3 months' },
+  { id: '5m', label: '5 months' },
+  { id: '1y', label: '1 year' },
 ];
 
 function shortDate(value) {
@@ -105,6 +94,10 @@ function MetricCard({ label, value, detail, tone = 'neutral', icon: Icon }) {
   );
 }
 
+function FrontierDot({ cx, cy, fill, radius = 2 }) {
+  return <circle cx={cx} cy={cy} r={radius} fill={fill} />;
+}
+
 function SmlTooltip({ active, payload }) {
   const point = payload?.find((item) => item.payload?.ticker)?.payload;
   if (!active || !point) return null;
@@ -126,137 +119,87 @@ function App() {
   const [normalized, setNormalized] = useState(true);
   const [tickerInput, setTickerInput] = useState('');
   const [inputError, setInputError] = useState('');
-  const [seriesByTicker, setSeriesByTicker] = useState({});
-  const [sourceByTicker, setSourceByTicker] = useState({});
+  const [history, setHistory] = useState({});
   const [loading, setLoading] = useState(true);
+  const [checking, setChecking] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [weights, setWeights] = useState({ VOO: 34, QQQ: 33, BND: 33 });
-  const [forecastHorizon, setForecastHorizon] = useState(21);
-  const [analysisSeriesByTicker, setAnalysisSeriesByTicker] = useState({});
-  const [marketSeries, setMarketSeries] = useState([]);
-  const [analysisSources, setAnalysisSources] = useState({});
-  const [analysisLoading, setAnalysisLoading] = useState(true);
-  const [riskFree, setRiskFree] = useState({ rate: RISK_FREE_RATE, source: '4% fallback', isFallback: true });
+  const [weights, setWeights] = useState([0.34, 0.33, 0.33]);
+  const [forecastHorizon, setForecastHorizon] = useState('1m');
 
+  // Only fetch on startup or explicit refresh. New symbols are verified
+  // separately so a typo cannot change an existing portfolio.
+  const [requested, setRequested] = useState(tickers);
   useEffect(() => {
     const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 60000);
     let current = true;
-    setLoading(true);
-
-    Promise.all(tickers.map(async (ticker) => {
+    const symbols = [...new Set([...requested, MARKET, BILLS])];
+    Promise.all(symbols.map(async ticker => {
       try {
-        const rows = await fetchMarketSeries(ticker, range, controller.signal);
-        return [ticker, rows, 'live'];
-      } catch (error) {
-        if (error.name === 'AbortError') throw error;
-        return [ticker, demoSeries(ticker, range), 'demo'];
+        return [ticker, await fetchMarketSeries(ticker, controller.signal)];
+      } catch {
+        return [ticker, []];
       }
-    })).then((results) => {
+    })).then(results => {
+      clearTimeout(timeout);
       if (!current) return;
-      setSeriesByTicker(Object.fromEntries(results.map(([ticker, rows]) => [ticker, rows])));
-      setSourceByTicker(Object.fromEntries(results.map(([ticker, , source]) => [ticker, source])));
+      setHistory(Object.fromEntries(results));
       setLoading(false);
-    }).catch((error) => {
-      if (error.name !== 'AbortError' && current) setLoading(false);
     });
-
     return () => {
       current = false;
+      clearTimeout(timeout);
       controller.abort();
     };
-  }, [tickers, range, refreshKey]);
+  }, [requested, refreshKey]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let current = true;
-    setAnalysisLoading(true);
-    const symbols = [...tickers, '^GSPC'];
+  function refresh() {
+    setInputError('');
+    setLoading(true);
+    setHistory({});
+    setRequested(tickers);
+    setRefreshKey(key => key + 1);
+  }
 
-    Promise.all(symbols.map(async (ticker) => {
-      try {
-        const rows = await fetchMarketSeries(ticker, '5Y', controller.signal);
-        return [ticker, rows, 'live'];
-      } catch (error) {
-        if (error.name === 'AbortError') throw error;
-        return [ticker, demoSeries(ticker, '5Y'), 'demo'];
-      }
-    })).then((results) => {
-      if (!current) return;
-      const entries = Object.fromEntries(results.map(([ticker, rows]) => [ticker, rows]));
-      setAnalysisSeriesByTicker(Object.fromEntries(tickers.map((ticker) => [ticker, entries[ticker]])));
-      setMarketSeries(entries['^GSPC'] || []);
-      setAnalysisSources(Object.fromEntries(results.map(([ticker, , source]) => [ticker, source])));
-      setAnalysisLoading(false);
-    }).catch((error) => {
-      if (error.name !== 'AbortError' && current) setAnalysisLoading(false);
-    });
-
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [tickers, refreshKey]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchRiskFreeRate(controller.signal)
-      .then(setRiskFree)
-      .catch((error) => {
-        if (error.name !== 'AbortError') setRiskFree({ rate: RISK_FREE_RATE, source: '4% fallback', isFallback: true });
-      });
-    return () => controller.abort();
-  }, [refreshKey]);
-
-  useEffect(() => {
-    setWeights((current) => {
-      const equal = 100 / tickers.length;
-      return Object.fromEntries(tickers.map((ticker) => [ticker, current[ticker] ?? equal]));
-    });
-    if (!tickers.includes(activeTicker)) setActiveTicker(tickers[0]);
-  }, [tickers, activeTicker]);
-
+  const missing = [...new Set([...tickers, BILLS, MARKET])].filter(t => !history[t]?.length);
+  const allLive = !loading && !missing.length;
+  const seriesByTicker = useMemo(() => Object.fromEntries(
+    tickers.map(t => [t, priceWindow(history[t], range)]),
+  ), [history, tickers, range]);
   const chartRows = useMemo(
     () => comparisonRows(seriesByTicker, tickers, normalized),
     [seriesByTicker, tickers, normalized],
   );
-  const activeSeries = seriesByTicker[activeTicker] || [];
-  const assetMetrics = useMemo(() => calculateAssetMetrics(activeSeries), [activeSeries]);
-  const normalizedWeights = useMemo(() => {
-    const raw = tickers.map((ticker) => Math.max(Number(weights[ticker]) || 0, 0));
-    const total = raw.reduce((sum, value) => sum + value, 0) || 1;
-    return raw.map((value) => value / total);
-  }, [tickers, weights]);
-  const frontier = useMemo(
-    () => efficientFrontier(seriesByTicker, tickers, 180, riskFree.rate),
-    [seriesByTicker, tickers, riskFree.rate],
-  );
-  const portfolio = useMemo(
-    () => portfolioMoments(seriesByTicker, tickers, normalizedWeights, riskFree.rate),
-    [seriesByTicker, tickers, normalizedWeights, riskFree.rate],
-  );
-  const sml = useMemo(
-    () => securityMarketLine(analysisSeriesByTicker, marketSeries, tickers, normalizedWeights, riskFree.rate),
-    [analysisSeriesByTicker, marketSeries, tickers, normalizedWeights, riskFree.rate],
-  );
-  const smlChartRows = useMemo(() => (
-    [...(sml.line || []), ...(sml.points || []).filter((point) => !point.isPortfolio)]
-      .sort((left, right) => left.beta - right.beta)
-  ), [sml]);
+  const assetMetrics = calculateAssetMetrics(seriesByTicker[activeTicker]);
+  const inputs = useMemo(() => portfolioInputs(tickers.map(t => seriesByTicker[t]), history[BILLS]),
+    [seriesByTicker, history, tickers]);
+  const { expected, covariance, rf, excessCovariance } = inputs;
+  const solutions = useMemo(() => expected
+    ? optimizePortfolio(expected, covariance, rf, excessCovariance ?? covariance) : {},
+    [expected, covariance, rf, excessCovariance]);
+  const { frontier = [], minVol, maxSharpe } = solutions;
+  const portfolio = expected && evaluatePortfolio(expected, covariance, rf, weights, excessCovariance ?? covariance);
+  const analysis = useMemo(() => Object.fromEntries([
+    ...[...new Set([...tickers, MARKET])].map(t => [t, priceWindow(history[t], '5Y')]),
+    [BILLS, history[BILLS]],
+  ]), [history, tickers]);
+  const sml = useMemo(() => securityMarketLine(analysis, tickers, weights), [analysis, tickers, weights]);
+  const smlChartRows = [...sml.line, ...sml.points].sort((a, b) => a.beta - b.beta);
+  const forecastSeries = history[activeTicker];
+  const continuous = isContinuous(forecastSeries);
   const forecastRows = useMemo(() => (
-    forecastPath(activeSeries, forecastHorizon).map((row) => ({ ...row, interval: row.lower ? [row.lower, row.upper] : undefined }))
-  ), [activeSeries, forecastHorizon]);
-  const latestForecast = forecastRows.filter((row) => row.forecast).at(-1);
-  const allLive = tickers.length > 0 && tickers.every((ticker) => sourceByTicker[ticker] === 'live');
-  const analysisAllLive = [...tickers, '^GSPC'].every((ticker) => analysisSources[ticker] === 'live');
-  const bestFrontier = useMemo(() => (
-    frontier.length ? [...frontier].sort((left, right) => right.sharpe - left.sharpe)[0] : null
-  ), [frontier]);
+    forecastPath(forecastSeries, forecastHorizon, continuous).map(row => ({
+      ...row, interval: row.lower ? [row.lower, row.upper] : undefined,
+    }))
+  ), [forecastSeries, forecastHorizon, continuous]);
+  const latestForecast = forecastRows.at(-1);
 
-  function addTicker(event) {
+  async function addTicker(event) {
     event.preventDefault();
+    if (checking || loading) return;
     const ticker = tickerInput.trim().toUpperCase();
-    if (!/^[A-Z0-9.^=-]{1,12}$/.test(ticker)) {
-      setInputError('Enter a valid ticker such as AAPL, VOO, or BTC-USD.');
+    if (!/^[A-Z0-9.^=-]{1,12}$/.test(ticker) || ticker === BILLS) {
+      setInputError('Enter a price ticker such as AAPL, VOO, or BTC-USD.');
       return;
     }
     if (tickers.includes(ticker)) {
@@ -267,10 +210,20 @@ function App() {
       setInputError('Compare up to ten assets at a time.');
       return;
     }
-    setTickers((current) => [...current, ticker]);
-    setActiveTicker(ticker);
-    setTickerInput('');
+    setChecking(true);
     setInputError('');
+    try {
+      const rows = await fetchMarketSeries(ticker, AbortSignal.timeout(60000));
+      setHistory(current => ({ ...current, [ticker]: rows }));
+      setWeights(adjustWeights([...weights, 0], tickers.length, 1 / (tickers.length + 1)));
+      setTickers([...tickers, ticker]);
+      setActiveTicker(ticker);
+      setTickerInput('');
+    } catch {
+      setInputError(`I couldn't retrieve enough market history for ${ticker}. Check the symbol or try again later.`);
+    } finally {
+      setChecking(false);
+    }
   }
 
   function removeTicker(ticker) {
@@ -278,17 +231,21 @@ function App() {
       setInputError('Keep at least two assets for portfolio analysis.');
       return;
     }
-    setTickers((current) => current.filter((item) => item !== ticker));
+    const next = tickers.filter(t => t !== ticker);
+    const retained = weights.filter((_, i) => tickers[i] !== ticker);
+    // Redistribute the removed position using an extra zero-weight slot.
+    setWeights(adjustWeights([...retained, 0], retained.length, 0).slice(0, -1));
+    setTickers(next);
+    if (ticker === activeTicker) setActiveTicker(next[0]);
     setInputError('');
   }
 
   function applyPreset(preset) {
-    const optimized = optimizePreset(frontier, preset, tickers.length);
-    setWeights(Object.fromEntries(tickers.map((ticker, index) => [ticker, Number((optimized[index] * 100).toFixed(1))])));
+    if (preset === 'equal') setWeights(tickers.map(() => 1 / tickers.length));
+    else setWeights((preset === 'min-vol' ? minVol : maxSharpe).weights);
   }
 
   const priceDirection = (assetMetrics?.totalReturn || 0) >= 0;
-  const portfolioTone = portfolio.sharpe >= 1 ? 'positive' : portfolio.sharpe < 0 ? 'negative' : 'neutral';
 
   return (
     <div className="app-shell">
@@ -311,29 +268,31 @@ function App() {
       <main>
         <section className="intro-band" aria-label="About the lab">
           <div className="intro-copy">
-            <p>Here, I provide tools operating at the confluence of statistics and finance. Adjusted market prices come from Yahoo Finance, while the risk-free-rate input comes from the Federal Reserve Bank of St. Louis when available. Volatility varies materially by asset, so this workspace is best used to complement, test, or contradict your own investment thesis.</p>
-            <p>Enter two to ten ticker symbols, choose a time window, compare adjusted performance, and inspect allocations that reflect different risk preferences. The projection extends the selected asset's recent log-return behavior; as the horizon grows, its uncertainty bounds widen to make the declining reliability visible.</p>
-            <p>The portfolio tool maps deterministic long-only candidates under a 70% asset cap and identifies the strongest candidate by the <a href="https://www.investopedia.com/terms/s/sharperatio.asp" target="_blank" rel="noreferrer">Sharpe ratio</a>. It reports annualized expected log return, volatility, and weights. The <a href="https://www.investopedia.com/terms/s/sml.asp" target="_blank" rel="noreferrer">Security Market Line</a> below estimates beta from aligned excess daily log returns against the S&amp;P 500 Index (<code>^GSPC</code>) and places each asset and the current portfolio relative to its CAPM-implied return.</p>
+            <p>Here, I provide tools operating at the confluence of statistics and finance. I use Yahoo Finance for market prices and historical 13-week Treasury bill rates as a proxy for the risk-free rate. Volatility varies materially by asset, so this workspace is best used to complement, test, or contradict your own investment thesis.</p>
+            <p>Enter two to ten U.S. ticker symbols or dollar-denominated cryptocurrencies, choose a time window, and compare their performance. Say you’re interested in how VOO did last month. Selecting 1M changes the chart and portfolio estimates, but I still use up to 126 recent closing prices for the projection.</p>
+            <p>For each return along the efficient frontier, I find the least volatile allocation, limiting any one asset to 70% of the portfolio. You can also maximize the <a href="https://www.investopedia.com/terms/s/sharperatio.asp" target="_blank" rel="noreferrer">Sharpe ratio</a> or adjust the weights yourself. The <a href="https://www.investopedia.com/terms/s/sml.asp" target="_blank" rel="noreferrer">Security Market Line</a> below compares what each asset and your portfolio earned with what the Capital Asset Pricing Model (CAPM) would imply given their exposure to the market.</p>
           </div>
         </section>
 
         <section className="workspace-head" aria-label="Asset input">
           <div className="market-status-controls">
-            <span className={`feed-status ${allLive ? 'is-live' : 'is-demo'}`}>
-              <i />{loading ? 'Connecting' : allLive ? 'Live adjusted data' : 'Demo data active'}
+            <span className={`feed-status ${allLive ? 'is-live' : ''}`}>
+              <i />{loading ? 'Connecting' : allLive ? 'Market data loaded' : 'Incomplete data'}
             </span>
-            <button className="icon-button" type="button" onClick={() => setRefreshKey((value) => value + 1)} title="Refresh market data" aria-label="Refresh market data">
+            <button className="icon-button" type="button" onClick={refresh} disabled={loading || checking} title="Refresh market data" aria-label="Refresh market data">
               <RefreshCw size={18} />
             </button>
           </div>
           <form className="ticker-search" onSubmit={addTicker}>
             <Search size={18} aria-hidden="true" />
-            <input value={tickerInput} onChange={(event) => setTickerInput(event.target.value)} placeholder="Add ticker" aria-label="Add ticker symbol" />
-            <button type="submit"><Plus size={16} />Add</button>
+            <input disabled={checking} value={tickerInput} onChange={(event) => setTickerInput(event.target.value)} placeholder="Add ticker" aria-label="Add ticker symbol" />
+            <button type="submit" disabled={loading || checking}>{checking ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />}Add</button>
           </form>
         </section>
 
         {inputError && <div className="inline-alert" role="alert"><CircleAlert size={17} />{inputError}</div>}
+
+        {!loading && missing.length > 0 && <div className="inline-alert" role="alert"><CircleAlert size={17} />Market history unavailable for {missing.join(', ')}. Refresh to retry. Calculations that require these data are unavailable.</div>}
 
         <section className="ticker-strip" aria-label="Compared assets">
           {tickers.map((ticker, index) => (
@@ -342,21 +301,21 @@ function App() {
                 <i />{ticker}
                 <span>{formatCurrency(seriesByTicker[ticker]?.at(-1)?.close)}</span>
               </button>
-              <button type="button" className="remove-ticker" onClick={() => removeTicker(ticker)} aria-label={`Remove ${ticker}`} title={`Remove ${ticker}`}><Trash2 size={14} /></button>
+              <button type="button" className="remove-ticker" disabled={checking || loading} onClick={() => removeTicker(ticker)} aria-label={`Remove ${ticker}`} title={`Remove ${ticker}`}><Trash2 size={14} /></button>
             </div>
           ))}
         </section>
 
         <section className="metric-grid" aria-label={`${activeTicker} summary metrics`}>
-          <MetricCard label="Last adjusted price" value={formatCurrency(assetMetrics?.last)} detail={`${activeTicker} · ${range} window`} icon={BarChart3} />
-          <MetricCard label="Window return" value={formatPercent(assetMetrics?.totalReturn)} detail={`${priceDirection ? 'Gained' : 'Lost'} since window start`} tone={priceDirection ? 'positive' : 'negative'} icon={priceDirection ? ArrowUpRight : ArrowDownRight} />
-          <MetricCard label="Annualized volatility" value={formatPercent(assetMetrics?.annualVolatility)} detail="Daily log returns · 252 days" tone="warning" icon={Activity} />
+          <MetricCard label="Latest price" value={formatCurrency(assetMetrics?.last)} detail={`${activeTicker} · ${seriesByTicker[activeTicker]?.length ? shortDate(seriesByTicker[activeTicker].at(-1).date) : range}`} icon={BarChart3} />
+          <MetricCard label="Window return" value={formatPercent(assetMetrics?.totalReturn)} detail={assetMetrics ? `Since ${shortDate(seriesByTicker[activeTicker][0].date)}` : 'Window start unavailable'} tone={priceDirection ? 'positive' : 'negative'} icon={priceDirection ? ArrowUpRight : ArrowDownRight} />
+          <MetricCard label="Annualized volatility" value={formatPercent(assetMetrics?.annualVolatility)} detail={assetMetrics ? `Daily log returns · ${assetMetrics.days} days` : "Daily log returns"} tone="warning" icon={Activity} />
           <MetricCard label="Maximum drawdown" value={formatPercent(assetMetrics?.maxDrawdown)} detail="Largest peak-to-trough decline" tone="negative" icon={Gauge} />
         </section>
 
         <section className="tool-band">
           <div className="section-heading">
-            <div><span>01 · MARKET COMPARISON</span><h2>Adjusted price performance</h2></div>
+            <div><span>01 · MARKET COMPARISON</span><h2>Price performance</h2></div>
             <div className="chart-controls">
               <div className="segmented" aria-label="Chart value mode">
                 <button type="button" className={!normalized ? 'is-selected' : ''} onClick={() => setNormalized(false)}>Price</button>
@@ -383,7 +342,7 @@ function App() {
             )}
           </div>
           <div className="chart-caption">
-            <span><ShieldCheck size={16} />Adjusted closes when the live feed is available</span>
+            <span><ShieldCheck size={16} />Adjusted closes when available · Prices assumed to be in USD</span>
             <span>Indexed mode rebases every series to 100 at its first observation</span>
           </div>
         </section>
@@ -392,7 +351,7 @@ function App() {
           <div className="section-heading">
             <div><span>02 · PORTFOLIO LAB</span><h2>Allocation and efficient frontier</h2></div>
             <div className="preset-controls">
-              {PRESETS.map((preset) => <button type="button" key={preset.id} onClick={() => applyPreset(preset.id)}>{preset.id === 'max-sharpe' && <Sparkles size={15} />}{preset.label}</button>)}
+              {PRESETS.map((preset) => <button type="button" key={preset.id} disabled={(preset.id === 'max-sharpe' && !maxSharpe) || (preset.id === 'min-vol' && !minVol)} onClick={() => applyPreset(preset.id)}>{preset.id === 'max-sharpe' && <Sparkles size={15} />}{preset.label}</button>)}
             </div>
           </div>
 
@@ -401,45 +360,47 @@ function App() {
               <div className="allocation-chart">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
-                    <Pie data={tickers.map((ticker, index) => ({ ticker, value: normalizedWeights[index] }))} dataKey="value" nameKey="ticker" innerRadius="62%" outerRadius="86%" paddingAngle={2} stroke="none" isAnimationActive={false}>
+                    <Pie data={tickers.map((ticker, index) => ({ ticker, value: weights[index] }))} dataKey="value" nameKey="ticker" innerRadius="62%" outerRadius="86%" paddingAngle={2} stroke="none" isAnimationActive={false}>
                       {tickers.map((ticker, index) => <Cell key={ticker} fill={COLORS[index]} />)}
                     </Pie>
                     <Tooltip formatter={(value) => formatPercent(value)} />
                   </PieChart>
                 </ResponsiveContainer>
-                <div className="allocation-center"><strong>{portfolio.sharpe.toFixed(2)}</strong><span>Sharpe</span></div>
+                <div className="allocation-center"><strong>{portfolio?.sharpe?.toFixed(2) ?? '—'}</strong><span>Sharpe</span></div>
               </div>
               <div className="weight-controls">
                 {tickers.map((ticker, index) => (
                   <label key={ticker}>
-                    <span><i style={{ background: COLORS[index] }} />{ticker}<b>{formatPercent(normalizedWeights[index], 0)}</b></span>
-                    <input type="range" min="0" max="70" step="1" value={weights[ticker] ?? 0} onChange={(event) => setWeights((current) => ({ ...current, [ticker]: event.target.value }))} />
+                    <span><i style={{ background: COLORS[index] }} />{ticker}<b>{formatPercent(weights[index])}</b></span>
+                    <input type="range" min={tickers.length === 2 ? 30 : 0} max="70" step="0.1" value={weights[index] * 100} onChange={event => setWeights(adjustWeights(weights, index, Number(event.target.value) / 100))} />
                   </label>
                 ))}
-                <p>Slider inputs are normalized to 100%. Presets use aligned daily log returns, diagonal covariance shrinkage, and deterministic long-only candidates capped at 70% per asset.</p>
+                <p>Weights add up to 100% before rounding. I assume you rebalance at each shared close, with no trading costs. Expected return is the annualized average of simple returns over the selected window.</p>
+                {inputs.dates && <p>{inputs.dates.length - 1} returns · {inputs.days} periods per year. The Sharpe ratio uses the mean and standard deviation of excess returns.</p>}
+                {portfolio && !maxSharpe && <p>Sharpe unavailable. Check the Treasury history and variation in excess returns.</p>}
               </div>
             </div>
 
             <div className="frontier-panel">
               <div className="frontier-metrics">
-                <div><span>Expected return</span><strong>{formatPercent(portfolio.annualReturn)}</strong></div>
-                <div><span>Volatility</span><strong>{formatPercent(portfolio.volatility)}</strong></div>
-                <div><span>Risk-free rate</span><strong>{formatPercent(riskFree.rate)}</strong></div>
+                <div><span>Expected return</span><strong>{formatPercent(portfolio?.annualReturn)}</strong></div>
+                <div><span>Volatility</span><strong>{formatPercent(portfolio?.volatility)}</strong></div>
+                <div><span>Risk-free rate</span><strong>{formatPercent(rf)}</strong></div>
               </div>
               <div className="chart-frame frontier-chart">
-                <ResponsiveContainer width="100%" height="100%">
+                {portfolio ? <ResponsiveContainer width="100%" height="100%">
                   <ScatterChart margin={{ top: 16, right: 20, bottom: 8, left: 2 }}>
                     <CartesianGrid stroke="#e5e0d6" />
-                    <XAxis type="number" dataKey="volatility" name="Volatility" tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
-                    <YAxis type="number" dataKey="annualReturn" name="Expected return" tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} width={52} />
+                    <XAxis type="number" dataKey="volatility" name="Volatility" domain={["auto", "auto"]} tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
+                    <YAxis type="number" dataKey="annualReturn" name="Expected return" domain={["auto", "auto"]} tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} width={52} />
                     <Tooltip cursor={{ strokeDasharray: '4 4' }} formatter={(value, name) => [formatPercent(value), name]} />
-                    <Scatter data={frontier} fill="#9dada4" opacity={0.65} isAnimationActive={false} />
-                    {bestFrontier && <ReferenceDot x={bestFrontier.volatility} y={bestFrontier.annualReturn} r={6} fill="#cc5b3c" stroke="#fff" strokeWidth={2} />}
-                    <ReferenceDot x={portfolio.volatility} y={portfolio.annualReturn} r={7} fill="#166b52" stroke="#fff" strokeWidth={2} />
+                    <Scatter data={frontier} name="Efficient frontier" fill="#9dada4" line shape={<FrontierDot />} isAnimationActive={false} />
+                    {maxSharpe && <Scatter data={[maxSharpe]} name="Max Sharpe" fill="#cc5b3c" shape={<FrontierDot radius={7} />} isAnimationActive={false} />}
+                    <Scatter data={[portfolio]} name="Current allocation" fill="#166b52" shape={<FrontierDot radius={5} />} isAnimationActive={false} />
                   </ScatterChart>
-                </ResponsiveContainer>
+                </ResponsiveContainer> : <div className="unavailable-state"><span>{loading ? 'Loading market history' : inputs.error}</span></div>}
               </div>
-              <div className="frontier-legend"><span><i className="current" />Current allocation</span><span><i className="optimal" />Best sampled Sharpe</span></div>
+              <div className="frontier-legend"><span><i className="current" />Current allocation</span>{maxSharpe && <span><i className="optimal" />Max Sharpe</span>}<span><i className="efficient" />Efficient frontier</span></div>
             </div>
           </div>
         </section>
@@ -448,38 +409,38 @@ function App() {
           <div className="section-heading">
             <div><span>03 · MARKET PRICING</span><h2>Security Market Line and beta</h2></div>
             <div className="analysis-source">
-              <i className={analysisAllLive ? 'is-live' : ''} />
-              {analysisAllLive ? 'Live 5-year analysis' : 'Demo analysis active'}
+              <i className={sml.available ? 'is-live' : ''} />
+              {sml.available ? `${shortDate(sml.dates[0])} – ${shortDate(sml.dates.at(-1))}` : loading ? 'Connecting' : 'Insufficient data'}
             </div>
           </div>
           <div className="sml-layout">
             <div className="chart-frame sml-chart" aria-label="Security Market Line with asset and portfolio beta coefficients">
-              {analysisLoading ? <div className="loading-state"><LoaderCircle className="spin" />Estimating beta coefficients</div> : sml.available ? (
+              {loading ? <div className="loading-state"><LoaderCircle className="spin" />Estimating beta coefficients</div> : sml.available ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={smlChartRows} margin={{ top: 34, right: 28, bottom: 14, left: 4 }}>
                     <CartesianGrid stroke="#e5e0d6" />
-                    <XAxis type="number" dataKey="beta" name="Beta" domain={['dataMin', 'dataMax']} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} label={{ value: 'Beta coefficient', position: 'insideBottom', offset: -8, fill: '#766f65', fontSize: 11 }} />
-                    <YAxis type="number" name="Annualized return" tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} width={58} />
+                    <XAxis type="number" dataKey="beta" name="Beta" tickFormatter={value => value.toFixed(2)} domain={['dataMin', 'dataMax']} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} label={{ value: 'Beta coefficient', position: 'insideBottom', offset: -8, fill: '#766f65', fontSize: 11 }} />
+                    <YAxis type="number" name="Annualized return" domain={["auto", "auto"]} tickFormatter={(value) => formatPercent(value, 0)} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} width={58} />
                     <Tooltip content={<SmlTooltip />} />
                     <Line type="linear" dataKey="smlReturn" name="Security Market Line" stroke="#2867a0" strokeWidth={2.4} dot={false} connectNulls isAnimationActive={false} />
                     <Scatter dataKey="annualReturn" name="Assets" fill="#166b52" stroke="#fff" strokeWidth={2} isAnimationActive={false}>
+                      {smlChartRows.map((row, i) => <Cell key={i} fill={row.ticker === 'Portfolio' ? '#cc5b3c' : '#166b52'} />)}
                       <LabelList dataKey="ticker" position="top" fill="#252621" fontSize={11} />
                     </Scatter>
-                    {sml.portfolio && <ReferenceDot x={sml.portfolio.beta} y={sml.portfolio.annualReturn} r={7} fill="#cc5b3c" stroke="#fff" strokeWidth={2} label={{ value: 'Portfolio', position: 'top', fill: '#252621', fontSize: 11 }} />}
                   </ComposedChart>
                 </ResponsiveContainer>
               ) : <div className="unavailable-state"><CircleAlert size={20} /><strong>SML unavailable</strong><span>{sml.note}</span></div>}
             </div>
             <aside className="sml-brief">
-              <div><span>Market proxy</span><strong>S&amp;P 500</strong><small>^GSPC</small></div>
-              <div><span>Market log return</span><strong>{formatPercent(sml.marketAnnualReturn)}</strong><small>Annualized over five years</small></div>
-              <div><span>Risk-free input</span><strong>{formatPercent(riskFree.rate)}</strong><small>{riskFree.source}{riskFree.date ? ` · ${riskFree.date}` : ''}</small></div>
+              <div><span>Market proxy</span><strong>S&amp;P 500</strong><small>Total Return Index · ^SP500TR</small></div>
+              <div><span>Market return</span><strong>{formatPercent(sml.marketAnnualReturn)}</strong><small>Annualized over {sml.dates ? sml.dates.length - 1 : '—'} shared returns</small></div>
+              <div><span>Risk-free input</span><strong>{formatPercent(sml.rf)}</strong><small>13-week Treasury bills · ^IRX · Annualized mean</small></div>
               <div className="sml-assets">
                 <span>Estimated beta</span>
                 {sml.points?.map((point) => <small key={point.ticker}><b>{point.ticker}</b><strong>{point.beta.toFixed(2)}</strong></small>)}
               </div>
-              <p>{sml.note}</p>
-              <p>Historical placement around the SML is descriptive, not proof of mispricing or a forecast of future alpha.</p>
+              {sml.available && <p>{sml.note}</p>}
+              <p>I estimate beta from daily excess returns over up to five years. A point above the line alone doesn’t establish mispricing or predict future alpha.</p>
             </aside>
           </div>
         </section>
@@ -489,31 +450,31 @@ function App() {
             <div><span>04 · PROJECTION</span><h2>{activeTicker} forecast</h2></div>
             <div className="segmented" aria-label="Forecast horizon">
               {FORECAST_HORIZONS.map((horizon) => (
-                <button type="button" key={horizon.days} className={forecastHorizon === horizon.days ? 'is-selected' : ''} onClick={() => setForecastHorizon(horizon.days)}>{horizon.label}</button>
+                <button type="button" key={horizon.id} className={forecastHorizon === horizon.id ? 'is-selected' : ''} onClick={() => setForecastHorizon(horizon.id)}>{horizon.label}</button>
               ))}
             </div>
           </div>
           <div className="forecast-layout">
             <div className="chart-frame forecast-chart">
-              <ResponsiveContainer width="100%" height="100%">
+              {latestForecast ? <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={forecastRows} margin={{ top: 18, right: 16, bottom: 4, left: 2 }}>
                   <CartesianGrid stroke="#e5e0d6" vertical={false} />
-                  <XAxis dataKey="date" tickFormatter={(value) => axisDate(value, forecastHorizon >= 105 ? '5Y' : '3M')} minTickGap={42} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
+                  <XAxis dataKey="date" tickFormatter={(value) => axisDate(value, ['5m', '1y'].includes(forecastHorizon) ? '5Y' : '3M')} minTickGap={42} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
                   <YAxis domain={['auto', 'auto']} width={62} tickFormatter={(value) => `$${Number(value).toFixed(0)}`} axisLine={false} tickLine={false} tick={{ fill: '#766f65', fontSize: 11 }} />
-                  <Tooltip labelFormatter={shortDate} formatter={(value, name) => [formatCurrency(Array.isArray(value) ? value[1] : value), name]} />
+                  <Tooltip labelFormatter={shortDate} formatter={(value, name) => [Array.isArray(value) ? value.map(formatCurrency).join(' to ') : formatCurrency(value), name]} />
                   <Area dataKey="interval" name="90% interval" fill="#d8ded7" stroke="none" connectNulls isAnimationActive={false} />
                   <Line dataKey="observed" name="Observed" stroke="#262722" strokeWidth={2.2} dot={false} connectNulls isAnimationActive={false} />
                   <Line dataKey="forecast" name="Projected" stroke="#cc5b3c" strokeWidth={2.3} strokeDasharray="6 4" dot={false} connectNulls isAnimationActive={false} />
                 </ComposedChart>
-              </ResponsiveContainer>
+              </ResponsiveContainer> : <div className="unavailable-state"><span>{loading ? 'Loading market history' : 'Projection unavailable'}</span></div>}
             </div>
             <aside className="forecast-brief">
               <div className="brief-icon"><TrendingUp size={22} /></div>
               <span>Median projected close</span>
               <strong>{formatCurrency(latestForecast?.forecast)}</strong>
-              <p>{latestForecast ? `${shortDate(latestForecast.date)} · 90% interval ${formatCurrency(latestForecast.lower)} to ${formatCurrency(latestForecast.upper)}` : 'Waiting for sufficient price history.'}</p>
-              <div className="method-note"><Check size={16} /><span>Log-return drift and observed volatility over the latest 126 trading sessions.</span></div>
-              <div className="method-note"><CircleAlert size={16} /><span>Educational scenario, not a price target or financial advice.</span></div>
+              <p>{latestForecast ? `${shortDate(latestForecast.date)} · 90% interval ${formatCurrency(latestForecast.lower)} to ${formatCurrency(latestForecast.upper)}` : loading ? 'Loading prices…' : `A projection requires at least ${MIN_FORECAST_CLOSES} closing prices and a finite range.`}</p>
+              {latestForecast && <div className="method-note"><Check size={16} /><span>I use the latest {Math.min(FORECAST_CLOSES, forecastSeries.length)} closes and assume independent, normally distributed log returns. The 90% prediction interval for each date accounts for uncertainty in the estimated trend and volatility.</span></div>}
+              <div className="method-note"><CircleAlert size={16} /><span>{continuous ? 'Calendar days' : 'Scheduled U.S. trading days'} · The projection is an educational scenario. Actual returns may fall well outside this range.</span></div>
             </aside>
           </div>
         </section>
